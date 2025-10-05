@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>Planeta Vermelho Interativo Multi-Device</title>
+  <style>
+    body { margin: 0; overflow: hidden; background-color: black; }
+    canvas { display: block; touch-action: none; }
+  </style>
+</head>
+<body>
+<script src="https://cdn.jsdelivr.net/npm/three@0.152.2/build/three.min.js"></script>
+
+<script>
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const textureLoader = new THREE.TextureLoader();
+const planetTexture = textureLoader.load('https://cdn.jsdelivr.net/gh/emmelleppi/textures/planets/earth_blue_texture.jpg');
+const normalMap = textureLoader.load('https://threejs.org/examples/textures/water/Water_1_M_Normal.jpg');
+
+// --- Planeta Vermelho ---
+const geometry = new THREE.SphereGeometry(1,48,48);
+const material = new THREE.MeshStandardMaterial({
+    map: planetTexture,
+    normalMap: normalMap,
+    color: new THREE.Color(0xcc2b19),
+    roughness:0.55,
+    metalness:0.35,
+    emissive:new THREE.Color(0x4a0c06),
+    emissiveIntensity:0.35
+});
+const planet = new THREE.Mesh(geometry,material);
+scene.add(planet);
+
+// --- Nuvens ---
+const cloudGeometry = new THREE.SphereGeometry(1.02,48,48);
+const cloudCanvas = document.createElement('canvas');
+cloudCanvas.width = 2;
+cloudCanvas.height = 512;
+const ctx = cloudCanvas.getContext('2d');
+ctx.fillStyle = 'rgba(0,0,0,0)';
+ctx.fillRect(0,0,2,512);
+for(let i=0;i<512;i+=8){
+    const opacity = Math.random()*0.15+0.05;
+    ctx.fillStyle = `rgba(255,255,255,${opacity})`;
+    ctx.fillRect(0,i,2,8);
+}
+const cloudTexture = new THREE.CanvasTexture(cloudCanvas);
+cloudTexture.wrapS = THREE.RepeatWrapping;
+cloudTexture.wrapT = THREE.RepeatWrapping;
+cloudTexture.repeat.set(4,1);
+const cloudMaterial = new THREE.MeshStandardMaterial({
+    map: cloudTexture,
+    transparent:true,
+    depthWrite:false
+});
+const clouds = new THREE.Mesh(cloudGeometry,cloudMaterial);
+scene.add(clouds);
+
+// --- Luzes ---
+const ambientLight = new THREE.AmbientLight(0xff9977,0.35);
+scene.add(ambientLight);
+
+const lights = [];
+
+function addLight(color,intensity,x,y,z){
+    const light = new THREE.PointLight(color,intensity);
+    light.position.set(x,y,z);
+    scene.add(light);
+    lights.push({light: light, offset: light.position.clone()});
+}
+addLight(0xffffff,1.4,5,3,5); // mainLight
+addLight(0xff4422,0.5,-3,-2,-4); // backLight
+addLight(0xff8844,0.3,2,5,-3); // rimLight1
+addLight(0xff5555,0.25,-4,4,-2); // rimLight2
+addLight(0xffaa66,0.2,0,-5,2); // rimLight3
+
+// --- Estrelas ---
+const starsGeometry = new THREE.BufferGeometry();
+const starsCount = 1000;
+const positions = new Float32Array(starsCount*3);
+for(let i=0;i<starsCount*3;i++){
+    positions[i]=(Math.random()-0.5)*200;
+}
+starsGeometry.setAttribute('position',new THREE.BufferAttribute(positions,3));
+const starsMaterial = new THREE.PointsMaterial({color:0xffffff,size:0.2});
+const stars = new THREE.Points(starsGeometry,starsMaterial);
+scene.add(stars);
+
+// --- Controle ---
+let isDragging = false;
+let previousPos = {x:0,y:0};
+function rotatePlanet(deltaX,deltaY){
+    const deltaRotation = new THREE.Quaternion().setFromEuler(
+        new THREE.Euler(toRadians(deltaY*0.5),toRadians(deltaX*0.5),0,'XYZ')
+    );
+    planet.quaternion.multiplyQuaternions(deltaRotation,planet.quaternion);
+    clouds.quaternion.multiplyQuaternions(deltaRotation,clouds.quaternion);
+    stars.quaternion.multiplyQuaternions(deltaRotation,stars.quaternion);
+    // Atualizar luzes
+    lights.forEach(l=>{
+        l.light.position.copy(l.offset.clone().applyQuaternion(planet.quaternion));
+    });
+}
+
+// --- Mouse Events ---
+renderer.domElement.addEventListener('mousedown',(e)=>{
+    isDragging=true;
+    previousPos={x:e.offsetX,y:e.offsetY};
+});
+renderer.domElement.addEventListener('mouseup',()=>isDragging=false);
+renderer.domElement.addEventListener('mousemove',(e)=>{
+    if(!isDragging) return;
+    const deltaX = e.offsetX - previousPos.x;
+    const deltaY = e.offsetY - previousPos.y;
+    rotatePlanet(deltaX,deltaY);
+    previousPos={x:e.offsetX,y:e.offsetY};
+});
+
+// --- Touch Events ---
+renderer.domElement.addEventListener('touchstart',(e)=>{
+    if(e.touches.length === 1){
+        isDragging=true;
+        const t = e.touches[0];
+        previousPos={x:t.clientX,y:t.clientY};
+    } else if(e.touches.length === 2){
+        initialDistance = getDistance(e.touches);
+    }
+});
+renderer.domElement.addEventListener('touchmove',(e)=>{
+    if(e.touches.length === 1 && isDragging){
+        const t = e.touches[0];
+        const deltaX = t.clientX - previousPos.x;
+        const deltaY = t.clientY - previousPos.y;
+        rotatePlanet(deltaX,deltaY);
+        previousPos={x:t.clientX,y:t.clientY};
+    } else if(e.touches.length === 2 && initialDistance){
+        const newDistance = getDistance(e.touches);
+        const delta = initialDistance - newDistance;
+        zoomLevel += delta * 0.01;
+        zoomLevel = Math.min(Math.max(zoomLevel,minZoom),maxZoom);
+        camera.position.z = zoomLevel;
+        initialDistance = newDistance;
+    }
+});
+renderer.domElement.addEventListener('touchend',(e)=>{
+    if(e.touches.length < 2) initialDistance=null;
+    if(e.touches.length === 0) isDragging=false;
+});
+
+// --- Zoom Mouse ---
+let zoomLevel = 3, minZoom=1.5,maxZoom=6;
+camera.position.z = zoomLevel;
+renderer.domElement.addEventListener('wheel',(e)=>{
+    e.preventDefault();
+    zoomLevel += e.deltaY * 0.003;
+    zoomLevel = Math.min(Math.max(zoomLevel,minZoom),maxZoom);
+    camera.position.z = zoomLevel;
+});
+
+// --- Helpers ---
+function getDistance(touches){
+    const dx = touches[0].clientX - touches[1].clientX;
+    const dy = touches[0].clientY - touches[1].clientY;
+    return Math.sqrt(dx*dx + dy*dy);
+}
+function toRadians(a){return a*(Math.PI/180);}
+
+// --- Animação ---
+function animate(){
+    requestAnimationFrame(animate);
+    planet.rotation.y+=0.0007;
+    clouds.rotation.y+=0.0011;
+    renderer.render(scene,camera);
+}
+animate();
+
+// --- Responsividade ---
+window.addEventListener('resize',()=>{
+    camera.aspect = window.innerWidth/window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth,window.innerHeight);
+});
+</script>
+</body>
+</html>
